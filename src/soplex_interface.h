@@ -4,6 +4,20 @@
 extern "C" {
 #endif
 
+extern const double SoPlex_infinity;
+
+#if defined(SOPLEX_WITH_GMP) && defined(SOPLEX_WITH_BOOST)
+void* SoPlex_createLpProblemRational(int numCols, int numRows);
+void SoPlex_loadLpProblemRational(void* soplex, void* lpProblem);
+void SoPlex_freeLPProblemRational(void* lpProblem);
+void SoPlex_addColToLpProblemRational(void* lpProblem, mpq_t colvals[], int rowIdxs[], int nnonzeros,
+                               mpq_t obj, mpq_t lb, mpq_t ub);
+void SoPlex_addRowToLpProblemRational(void* lpProblem, mpq_t rowvals[], int colIdxs[], int nnonzeros,
+                              mpq_t lb, mpq_t ub);
+int SoPlex_getNumColsLpProblemRational(void* lpProblem);
+int SoPlex_getNumRowsLpProblemRational(void* lpProblem);
+#endif
+
 /** creates new SoPlex struct **/
 SOPLEX_EXPORT
 void* SoPlex_create();
@@ -32,9 +46,13 @@ void SoPlex_clearLPReal(void* soplex);
 SOPLEX_EXPORT
 int SoPlex_numRows(void* soplex);
 
+int SoPlex_numRowsRational(void* soplex);
+
 /** returns number of columns **/
 SOPLEX_EXPORT
 int SoPlex_numCols(void* soplex);
+
+int SoPlex_numColsRational(void* soplex);
 
 /** enables rational solving mode  **/
 SOPLEX_EXPORT
@@ -52,9 +70,15 @@ void SoPlex_setIntParam(void* soplex, int paramcode, int paramvalue);
 SOPLEX_EXPORT
 void SoPlex_setRealParam(void* soplex, int paramcode, double paramvalue);
 
+/** returns value of boolean parameter **/
+int SoPlex_getBoolParam(void* soplex, int paramcode);
+
 /** returns value of integer parameter **/
 SOPLEX_EXPORT
 int SoPlex_getIntParam(void* soplex, int paramcode);
+
+/** returns value of real parameter **/
+double SoPlex_getRealParam(void* soplex, int paramcode);
 
 /** adds a single (floating point) column **/
 SOPLEX_EXPORT
@@ -84,6 +108,9 @@ SOPLEX_EXPORT
 void SoPlex_addRowRational(void* soplex, long* rownums, long* rowdenoms, int rowsize, int nnonzeros,
                            long lbnum, long lbdenom, long ubnum, long ubdenom);
 
+int SoPlex_hasDualFarkas(void* soplex);
+int SoPlex_hasSol(void* soplex);
+
 /** gets primal solution **/
 SOPLEX_EXPORT
 void SoPlex_getPrimalReal(void* soplex, double* primal, int dim);
@@ -93,6 +120,11 @@ void SoPlex_getPrimalReal(void* soplex, double* primal, int dim);
 **/
 SOPLEX_EXPORT
 char* SoPlex_getPrimalRationalString(void* soplex, int dim);
+
+#if defined(SOPLEX_WITH_GMP) && defined(SOPLEX_WITH_BOOST)
+void SoPlex_getPrimalRational_mpq(void* soplex, mpq_t* primal);
+void SoPlex_getDualRational_mpq(void* soplex, mpq_t* dual);
+#endif
 
 /** gets dual solution **/
 SOPLEX_EXPORT
@@ -185,6 +217,10 @@ SOPLEX_EXPORT
 void SoPlex_changeVarBoundsRational(void* soplex, int colidx, long lbnum, long lbdenom, long ubnum,
                                     long ubdenom);
 
+#if defined(SOPLEX_WITH_GMP) && defined(SOPLEX_WITH_BOOST)
+void SoPlex_changeVarBoundsRational_mpq(void* soplex, int colidx, mpq_t lb, mpq_t ub);
+#endif
+
 /** changes vector of lower bounds to lb **/
 SOPLEX_EXPORT
 void SoPlex_changeLowerReal(void* soplex, double* lb, int dim);
@@ -213,6 +249,15 @@ void SoPlex_changeVarUpperReal(void* soplex, int colidx, double ub);
 SOPLEX_EXPORT
 void SoPlex_getUpperReal(void* soplex, double* ub, int dim);
 
+int SoPlex_numPrecisionBoosts(void* soplex);
+int SoPlex_numRefinements(void* soplex);
+double SoPlex_getMaxBoundViolationRationalToDouble(void* soplex);
+double SoPlex_getMaxRowViolationRationalToDouble(void* soplex);
+
+#if defined(SOPLEX_WITH_GMP) && defined(SOPLEX_WITH_BOOST)
+void SoPlex_getColActivityRational_mpq(void* soplex, int colidx, mpq_t val);
+void SoPlex_getRowActivityRational_mpq(void* soplex, int rowidx, mpq_t val);
+#endif
 /** returns status of row
  *  0 -> row is set to its upper bound
  *  1 -> row is set to its lower bound
