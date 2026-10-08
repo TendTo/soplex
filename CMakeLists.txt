@@ -109,6 +109,7 @@ option(EMSCRIPTEN_HTML "Emscripten HTML output" OFF)
 
 option(SANITIZE "should sanitizers be enabled if available" OFF)
 option(COVERAGE "enable coverage support" OFF)
+option(LIGHT_RAT "Use LightRat rational numbers" OFF)
 
 set(PAPILO AUTO CACHE STRING "should PaPILO library be linked")
 set_property(CACHE PAPILO PROPERTY STRINGS AUTO ON OFF)
@@ -217,6 +218,7 @@ set(SOPLEX_HAS_MPFR 0)
 set(SOPLEX_HAS_QUADMATH 0)
 set(SOPLEX_HAS_CPPRAT 0)
 set(SOPLEX_HAS_CPPMPF 0)
+set(SOPLEX_HAS_LIGHT_RAT)
 if(BOOST)
    message(STATUS "Searching for Boost.")
    if(BOOST STREQUAL "AUTO")
@@ -510,7 +512,11 @@ set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN 1)
 
-# Disable fused floating point contraction to enhance reproducibility across compilers and architectures.
+if(CMAKE_C_BYTE_ORDER STREQUAL "BIG_ENDIAN")
+    set(SOPLEX_WORDS_BIGENDIAN on)
+endif()
+
+# disable fused floating point contraction to enhance reproducibility across compilers and architectures
 if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
    add_compile_options(/fp:precise /W3)
    add_definitions(/wd4251)

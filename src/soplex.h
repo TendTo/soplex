@@ -112,6 +112,14 @@ namespace mpf = boost::multiprecision;
 namespace soplex
 {
 
+#ifdef SOPLEX_WITH_GMP
+#if SOPLEX_HAS_LIGHT_RAT
+using rational_t = spx_lightrat_t;
+#else
+using rational_t = mpq_t;
+#endif
+#endif
+
 /**@class SoPlex
  * @brief   Preconfigured SoPlex LP-solver.
  * @ingroup Algo
@@ -436,14 +444,14 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// adds a single row (GMP only method)
-   void addRowRational(const mpq_t* lhs, const mpq_t* rowValues, const int* rowIndices,
-                       const int rowSize, const mpq_t* rhs);
+   void addRowRational(const rational_t* lhs, const rational_t* rowValues, const int* rowIndices,
+                       const int rowSize, const rational_t* rhs);
 
    /// adds a set of rows (GMP only method)
-   void addRowsRational(const mpq_t* lhs, const mpq_t* rowValues, const int* rowIndices,
+   void addRowsRational(const rational_t* lhs, const rational_t* rowValues, const int* rowIndices,
                         const int* rowStarts, const int* rowLengths, const int numRows, const int numValues,
-                        const mpq_t* rhs);
-#endif /* SOPLEX_HAS_GMP */
+                        const rational_t* rhs);
+#endif
 
    /// adds multiple rows
    void addRowsRational(const LPRowSetRational& lprowset);
@@ -453,14 +461,14 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// adds a single column (GMP only method)
-   void addColRational(const mpq_t* obj, const mpq_t* lower, const mpq_t* colValues,
-                       const int* colIndices, const int colSize, const mpq_t* upper);
+   void addColRational(const rational_t* obj, const rational_t* lower, const rational_t* colValues,
+                       const int* colIndices, const int colSize, const rational_t* upper);
 
    /// adds a set of columns (GMP only method)
-   void addColsRational(const mpq_t* obj, const mpq_t* lower, const mpq_t* colValues,
+   void addColsRational(const rational_t* obj, const rational_t* lower, const rational_t* colValues,
                         const int* colIndices, const int* colStarts, const int* colLengths, const int numCols,
-                        const int numValues, const mpq_t* upper);
-#endif /* SOPLEX_HAS_GMP */
+                        const int numValues, const rational_t* upper);
+#endif
 
    /// adds multiple columns
    void addColsRational(const LPColSetRational& lpcolset);
@@ -476,16 +484,16 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// changes left-hand side of row \p i to \p lhs (GMP only method)
-   void changeLhsRational(int i, const mpq_t* lhs);
-#endif /* SOPLEX_HAS_GMP */
+   void changeLhsRational(int i, const rational_t* lhs);
+#endif
 
    /// changes right-hand side vector to \p rhs
    void changeRhsRational(const VectorRational& rhs);
 
 #if SOPLEX_HAS_GMP
    /// changes right-hand side vector to \p rhs (GMP only method)
-   void changeRhsRational(const mpq_t* rhs, int rhsSize);
-#endif /* SOPLEX_HAS_GMP */
+   void changeRhsRational(const rational_t* rhs, int rhsSize);
+#endif
 
    /// changes right-hand side of row \p i to \p rhs
    void changeRhsRational(int i, const Rational& rhs);
@@ -498,8 +506,8 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// changes left- and right-hand side of row \p i (GMP only method)
-   void changeRangeRational(int i, const mpq_t* lhs, const mpq_t* rhs);
-#endif /* SOPLEX_HAS_GMP */
+   void changeRangeRational(int i, const rational_t* lhs, const rational_t* rhs);
+#endif
 
    /// replaces column \p i with \p lpcol
    void changeColRational(int i, const LPColRational& lpcol);
@@ -512,8 +520,8 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// changes lower bound of column i to \p lower (GMP only method)
-   void changeLowerRational(int i, const mpq_t* lower);
-#endif /* SOPLEX_HAS_GMP */
+   void changeLowerRational(int i, const rational_t* lower);
+#endif
 
    /// changes vector of upper bounds to \p upper
    void changeUpperRational(const VectorRational& upper);
@@ -523,8 +531,8 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// changes upper bound of column i to \p upper (GMP only method)
-   void changeUpperRational(int i, const mpq_t* upper);
-#endif /* SOPLEX_HAS_GMP */
+   void changeUpperRational(int i, const rational_t* upper);
+#endif
 
    /// changes vectors of column bounds to \p lower and \p upper
    void changeBoundsRational(const VectorRational& lower, const VectorRational& upper);
@@ -534,8 +542,8 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// changes bounds of column \p i to \p lower and \p upper (GMP only method)
-   void changeBoundsRational(int i, const mpq_t* lower, const mpq_t* upper);
-#endif /* SOPLEX_HAS_GMP */
+   void changeBoundsRational(int i, const rational_t* lower, const rational_t* upper);
+#endif
 
    /// changes objective function vector to \p obj
    void changeObjRational(const VectorRational& obj);
@@ -545,16 +553,16 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// changes objective coefficient of column i to \p obj (GMP only method)
-   void changeObjRational(int i, const mpq_t* obj);
-#endif /* SOPLEX_HAS_GMP */
+   void changeObjRational(int i, const rational_t* obj);
+#endif
 
    /// changes matrix entry in row \p i and column \p j to \p val
    void changeElementRational(int i, int j, const Rational& val);
 
 #if SOPLEX_HAS_GMP
    /// changes matrix entry in row \p i and column \p j to \p val (GMP only method)
-   void changeElementRational(int i, int j, const mpq_t* val);
-#endif /* SOPLEX_HAS_GMP */
+   void changeElementRational(int i, int j, const rational_t* val);
+#endif
 
    /// removes row \p i
    void removeRowRational(int i);
@@ -751,23 +759,23 @@ public:
 
 #if SOPLEX_HAS_GMP
    /// gets the primal solution vector if available; returns true on success (GMP only method)
-   bool getPrimalRational(mpq_t* vector, const int size);
+   bool getPrimalRational(rational_t* vector, const int size);
 
    /// gets the vector of slack values if available; returns true on success (GMP only method)
-   bool getSlacksRational(mpq_t* vector, const int size);
+   bool getSlacksRational(rational_t* vector, const int size);
 
    /// gets the primal ray if LP is unbounded; returns true on success (GMP only method)
-   bool getPrimalRayRational(mpq_t* vector, const int size);
+   bool getPrimalRayRational(rational_t* vector, const int size);
 
    /// gets the dual solution vector if available; returns true on success (GMP only method)
-   bool getDualRational(mpq_t* vector, const int size);
+   bool getDualRational(rational_t* vector, const int size);
 
    /// gets the vector of reduced cost values if available; returns true on success (GMP only method)
-   bool getRedCostRational(mpq_t* vector, const int size);
+   bool getRedCostRational(rational_t* vector, const int size);
 
    /// gets the Farkas proof if LP is infeasible; returns true on success (GMP only method)
-   bool getDualFarkasRational(mpq_t* vector, const int size);
-#endif /* SOPLEX_HAS_GMP */
+   bool getDualFarkasRational(rational_t* vector, const int size);
+#endif
 
    /// get size of primal solution
    int totalSizePrimalRational(const int base = 2);

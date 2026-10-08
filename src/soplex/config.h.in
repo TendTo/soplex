@@ -11,6 +11,8 @@
 #cmakedefine01 SOPLEX_HAS_MPFR
 #cmakedefine01 SOPLEX_HAS_PAPILO
 #cmakedefine01 SOPLEX_HAS_ZLIB
+#cmakedefine01 SOPLEX_HAS_LIGHT_RAT
+#cmakedefine SOPLEX_WORDS_BIGENDIAN
 
 /* Deprecated: */
 #if SOPLEX_HAS_GMP

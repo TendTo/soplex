@@ -44,11 +44,19 @@
 #if SOPLEX_HAS_GMP
 #include <boost/multiprecision/gmp.hpp>
 
+#if SOPLEX_HAS_LIGHT_RAT
+#include "soplex/lightrat.h"
+#endif
+
 namespace soplex
 {
 
 using namespace boost::multiprecision;
+#if SOPLEX_HAS_LIGHT_RAT
+using Rational = number<LightRat, et_off>;
+#else
 using Rational = number<gmp_rational, et_off>;
+#endif
 using Integer = number<gmp_int, et_off>;
 inline void SpxLcm(Integer& result, Integer a, Integer b)
 {

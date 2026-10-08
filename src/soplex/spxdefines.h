@@ -85,7 +85,10 @@
 
 #if SOPLEX_HAS_GMP
 #include <boost/multiprecision/gmp.hpp>
-#else /* !SOPLEX_HAS_GMP */
+#if SOPLEX_HAS_LIGHT_RAT
+#include "soplex/lightrat.h"
+#endif
+#else
 #include <boost/multiprecision/cpp_int.hpp>
 #endif /* SOPLEX_HAS_GMP */
 #if defined(__GNUC__) && !defined(__clang__)
@@ -526,7 +529,21 @@ inline number<gmp_rational, eto> frexp(number<gmp_rational, eto>, int* exp)
    assert(false);
    return number<gmp_rational>();
 }
-#else /* !SOPLEX_HAS_GMP */
+
+#if SOPLEX_HAS_LIGHT_RAT
+template <expression_template_option ET>
+number<LightRat, ET> ldexp(number<LightRat, ET>, int exp) {
+   assert(false);
+   return number<LightRat>();
+}
+template <expression_template_option ET>
+number<LightRat, ET> frexp(number<::soplex::LightRat, ET>, int *exp) {
+   assert(false);
+   return boost::multiprecision::number<LightRat>();
+}
+#endif
+
+#else
 inline cpp_rational ldexp(cpp_rational r, int exp)
 {
    assert(false);
