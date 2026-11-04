@@ -1,3 +1,4 @@
+#include <gmp.h>
 #include <stdio.h>
 #include <soplex_interface.h>
 #include <assert.h>

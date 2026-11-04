@@ -315,5 +315,3 @@ void SoPlex_getRowBoundsRational(void* soplex, int i, long* lbnum, long* lbdenom
 #ifdef __cplusplus
 }
 #endif
-
-#endif
