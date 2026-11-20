@@ -204,7 +204,7 @@ if(EMSCRIPTEN AND EMSCRIPTEN_HTML)
 endif()
 set_property(TARGET soplex PROPERTY INTERPROCEDURAL_OPTIMIZATION ${LTO_AVAILABLE})
 
-if (LIGHT_RAT)
+if (LIGHT_RAT AND BUILD_TESTING)
     add_executable(testLightRat ${PROJECT_SOURCE_DIR}/tests/testLightRat.cpp)
     target_link_libraries(testLightRat LINK_PUBLIC libsoplex)
     set_property(TARGET testLightRat PROPERTY INTERPROCEDURAL_OPTIMIZATION ${LTO_AVAILABLE})
