@@ -1030,6 +1030,15 @@ int LightRat::compare(const LightRat &r2) const {
                     den() * static_cast<int64_t>(r2.num());
   return (n < 0 ? -1 : (n > 0));
 }
+
+int LightRat::compare(const std::int32_t num, const std::uint32_t den) const {
+  return compare(LightRat{num, den});
+}
+
+int LightRat::compare(const std::int64_t num, const std::uint64_t den) const {
+  return compare(LightRat{num, den});
+}
+
 int LightRat::compare(const mpq_t q) const {
   if (is_infinity()) {
     return 1;

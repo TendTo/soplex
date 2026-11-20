@@ -130,20 +130,20 @@ public:
     return *this /= LightRat{r2};
   }
 
-  LightRat operator+(const LightRat &r2) { return LightRat(*this) += r2; }
-  LightRat operator-(const LightRat &r2) { return LightRat(*this) -= r2; }
-  LightRat operator*(const LightRat &r2) { return LightRat(*this) *= r2; }
-  LightRat operator/(const LightRat &r2) { return LightRat(*this) /= r2; }
-  template <class V> LightRat operator+(const V &r2) {
+  LightRat operator+(const LightRat &r2) const { return LightRat(*this) += r2; }
+  LightRat operator-(const LightRat &r2) const { return LightRat(*this) -= r2; }
+  LightRat operator*(const LightRat &r2) const { return LightRat(*this) *= r2; }
+  LightRat operator/(const LightRat &r2) const { return LightRat(*this) /= r2; }
+  template <class V> LightRat operator+(const V &r2) const {
     return *this + LightRat(r2);
   }
-  template <class V> LightRat operator-(const V &r2) {
+  template <class V> LightRat operator-(const V &r2) const {
     return *this - LightRat(r2);
   }
-  template <class V> LightRat operator*(const V &r2) {
+  template <class V> LightRat operator*(const V &r2) const  {
     return *this * LightRat(r2);
   }
-  template <class V> LightRat operator/(const V &r2) {
+  template <class V> LightRat operator/(const V &r2) const {
     return *this / LightRat(r2);
   }
 
@@ -285,6 +285,8 @@ public:
 
   /// Compare with another LightRat.
   int compare(const LightRat &r2) const;
+  int compare(std::int32_t num, std::uint32_t den) const;
+  int compare(std::int64_t num, std::uint64_t den) const;
   /// Compare with a GMP rational.
   int compare(const mpq_t q) const;
   /// Compare with a value convertible to LightRat.
