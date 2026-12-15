@@ -56,7 +56,11 @@ if(NOT TARGET SOPLEX::SOPLEX)
    # For `find_dependency` function.
    include(CMakeFindDependencyMacro)
    
-   list(APPEND CMAKE_MODULE_PATH @EXTRA_CMAKE_MODULE_PATH@)
+   # Give SoPlex's own Find modules priority over those of the consuming project, which may have
+   # incompatible Find modules with the same name (e.g., a FindGMP.cmake that unconditionally creates
+   # a GMP target). The consumer's module path is restored once the dependencies are found.
+   set(_soplex_saved_cmake_module_path "${CMAKE_MODULE_PATH}")
+   set(CMAKE_MODULE_PATH "@EXTRA_CMAKE_MODULE_PATH@" ${CMAKE_MODULE_PATH})
    
    # If SoPlex was built with ZLIB then we also need it.
    if(SOPLEX_HAS_ZLIB)
@@ -67,10 +71,14 @@ if(NOT TARGET SOPLEX::SOPLEX)
    # If SoPlex was built with GMP then we also need it.
    if(SOPLEX_HAS_GMP)
       @SOPLEX_CONFIG_GMP_DIR@
-      find_dependency(GMP)
+      # Do not search again if the consuming project already provides a GMP target: running a
+      # Find module a second time may try to recreate targets that already exist.
+      if(NOT (TARGET GMP::GMP OR TARGET GMP::gmp OR TARGET GMP OR TARGET gmp))
+         find_dependency(GMP)
+      endif()
    
       # Support legacy FindGMP.cmake module when importing SoPlex.
-      if(GMP_FOUND AND NOT TARGET GMP::GMP)
+      if(NOT TARGET GMP::GMP)
          if(TARGET GMP::gmp)
             message(WARNING "Found GMP version \"${GMP_VERSION}\" has no GMP::GMP target; interfacing GMP::gmp target instead.")
             add_library(GMP::GMP INTERFACE IMPORTED)
@@ -108,10 +116,13 @@ if(NOT TARGET SOPLEX::SOPLEX)
    # If SoPlex was built with Quadmath then we also need it.
    if(SOPLEX_HAS_QUADMATH)
       @SOPLEX_CONFIG_QUADMATH_DIR@
-      find_dependency(Quadmath)
+      # Do not search again if the consuming project already provides a Quadmath target.
+      if(NOT (TARGET Quadmath::Quadmath OR TARGET Quadmath::quadmath))
+         find_dependency(Quadmath)
+      endif()
    
-      # Support legacy FindQuadmath.cmake module when importing PaPILO.
-      if(Quadmath_FOUND AND NOT TARGET Quadmath::Quadmath)
+      # Support legacy FindQuadmath.cmake module when importing SoPlex.
+      if(NOT TARGET Quadmath::Quadmath)
          if(TARGET Quadmath::quadmath)
             message(WARNING "Found Quadmath version has no Quadmath::Quadmath target; interfacing Quadmath::quadmath target instead.")
             add_library(Quadmath::Quadmath INTERFACE IMPORTED)
@@ -149,10 +160,13 @@ if(NOT TARGET SOPLEX::SOPLEX)
    # If SoPlex was built with MPFR then we also need it.
    if(SOPLEX_HAS_MPFR)
       @SOPLEX_CONFIG_MPFR_DIR@
-      find_dependency(MPFR)
+      # Do not search again if the consuming project already provides an MPFR target.
+      if(NOT (TARGET MPFR::MPFR OR TARGET MPFR::mpfr OR TARGET MPFR OR TARGET mpfr))
+         find_dependency(MPFR)
+      endif()
    
       # Support legacy FindMPFR.cmake module when importing SoPlex.
-      if(MPFR_FOUND AND NOT TARGET MPFR::MPFR)
+      if(NOT TARGET MPFR::MPFR)
          if(TARGET MPFR::mpfr)
             message(WARNING "Found MPFR version \"${MPFR_VERSION}\" has no MPFR::MPFR target; interfacing MPFR::mpfr instead.")
             add_library(MPFR::MPFR INTERFACE IMPORTED)
@@ -204,6 +218,10 @@ if(NOT TARGET SOPLEX::SOPLEX)
       endif()
    endif()
    
+   # Restore the consuming project's module path.
+   set(CMAKE_MODULE_PATH "${_soplex_saved_cmake_module_path}")
+   unset(_soplex_saved_cmake_module_path)
+
    # Unindent messages again; equivalent to list(POP_BACK, CMAKE_MESSAGE_INDENT) which requires CMake 3.15.
    list(REVERSE CMAKE_MESSAGE_INDENT)
    list(REMOVE_AT CMAKE_MESSAGE_INDENT 0)
