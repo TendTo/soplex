@@ -4,13 +4,18 @@
 #include "soplex_interface.h"
 
 #include <boost/multiprecision/cpp_dec_float.hpp>
+#if SOPLEX_HAS_MPFR
+#include <boost/multiprecision/mpfr.hpp>
+#endif
 #include <cassert>
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 using boost::multiprecision::cpp_dec_float_50;
 using boost::multiprecision::gmp_int;
@@ -46,9 +51,21 @@ void expect_throws(const std::function<void()> &operation,
   expect(thrown, message);
 }
 
+/// The value the GMP backend holds for r: an infinity sentinel stands for
+/// exactly +-soplex::infinity.
+mpq_class gmp_value(const LightRat &r) {
+  if (r.is_infinity()) {
+    return mpq_class(soplex::infinity);
+  }
+  if (r.is_ninfinity()) {
+    return -mpq_class(soplex::infinity);
+  }
+  return static_cast<mpq_class>(r);
+}
+
 void test_construction_and_representation() {
   LightRat zero;
-  expect(zero.is_zero() && zero.is_rat32() && zero.str(0, {}) == "0/1",
+  expect(zero.is_zero() && zero.is_rat32() && zero.str(0, {}) == "0",
          "default construction");
 
   LightRat reduced(18, 24);
@@ -225,108 +242,181 @@ void test_arithmetic() {
       },
       "division by zero after GMP promotion");
 
-  LightRat inf = LightRat::infinity();
-  LightRat ninf = LightRat::ninfinity();
+  // Arithmetic involving infinity gives exactly the result of the GMP
+  // backend, which stores infinity as the finite number soplex::infinity.
+  const LightRat inf = LightRat::infinity();
+  const LightRat ninf = LightRat::ninfinity();
+  const mpq_class inf_value(soplex::infinity);
+  const mpq_class ten_pow_120("1" + std::string(120, '0'));
+  const std::vector<LightRat> operands = {
+      inf, ninf, LightRat(0), LightRat(1), LightRat(-1), LightRat(2),
+      LightRat(-2), LightRat(7, 3), LightRat(-7, 3), LightRat(1, 2),
+      LightRat(mpq_class(inf_value)),             // exact infinity value
+      LightRat(mpq_class(-inf_value)),
+      LightRat(mpq_class(3 * inf_value)),         // beyond infinity
+      LightRat(mpq_class(-3 * inf_value)),
+      LightRat(mpq_class(inf_value - 1)),         // just below infinity
+      LightRat(mpq_class(1, 1) / ten_pow_120),    // tiny
+      LightRat(mpq_class((ten_pow_120 + 1) / 7))}; // huge, not an integer
+  int checked = 0;
+  for (const LightRat &a : operands) {
+    for (const LightRat &b : operands) {
+      const mpq_class x = gmp_value(a), y = gmp_value(b);
+      result = a;
+      result += b;
+      expect(gmp_value(result) == x + y, "infinity arithmetic: addition");
+      result = a;
+      result -= b;
+      expect(gmp_value(result) == x - y, "infinity arithmetic: subtraction");
+      result = a;
+      result *= b;
+      expect(gmp_value(result) == x * y, "infinity arithmetic: multiplication");
+      if (!b.is_zero()) {
+        result = a;
+        result /= b;
+        expect(gmp_value(result) == x / y, "infinity arithmetic: division");
+      } else {
+        expect_throws([&] { LightRat(a) /= b; }, "division by zero");
+      }
+      checked += 4;
+    }
+    // The operation reads its operand while it updates itself.
+    const mpq_class x = gmp_value(a);
+    result = a;
+    result += result;
+    expect(gmp_value(result) == x + x, "infinity arithmetic: self addition");
+    result = a;
+    result -= result;
+    expect(gmp_value(result) == 0, "infinity arithmetic: self subtraction");
+    result = a;
+    result *= result;
+    expect(gmp_value(result) == x * x, "infinity arithmetic: self product");
+    if (!a.is_zero()) {
+      result = a;
+      result /= result;
+      expect(gmp_value(result) == 1, "infinity arithmetic: self division");
+    }
+  }
+  expect(checked == static_cast<int>(4 * operands.size() * operands.size()),
+         "infinity arithmetic: all pairs checked");
+
+  // Results known without computing stay compact.
   result = inf;
-  result *= LightRat(2);
-  expect(result.is_infinity(), "positive infinity times positive value");
+  result -= inf;
+  expect(result.is_zero() && result.is_rat32(), "infinity minus infinity");
   result = inf;
-  result *= LightRat(-2);
-  expect(result.is_ninfinity(), "positive infinity times negative value");
+  result += ninf;
+  expect(result.is_zero() && result.is_rat32(), "infinity plus negative infinity");
   result = ninf;
-  result *= LightRat(2);
-  expect(result.is_ninfinity(), "negative infinity times positive value");
-  result = ninf;
-  result *= LightRat(-2);
-  expect(result.is_infinity(), "negative infinity times negative value");
-  result = LightRat(2);
-  result *= inf;
-  expect(result.is_infinity(), "positive value times positive infinity");
-  result = LightRat(-2);
-  result *= inf;
-  expect(result.is_ninfinity(), "negative value times positive infinity");
+  result /= inf;
+  expect(result.is_minus_one() && result.is_rat32(),
+         "negative infinity divided by infinity");
+  for (const LightRat &infinite : {inf, ninf}) {
+    result = LightRat(0);
+    result *= infinite;
+    expect(result.is_zero() && result.is_rat32(), "zero times infinity");
+    result = infinite;
+    result *= LightRat(0);
+    expect(result.is_zero() && result.is_rat32(), "infinity times zero");
+  }
+  // Exact results are not necessarily infinite: 1e100 / 2 is finite.
   result = inf;
   result /= LightRat(2);
-  expect(result.is_infinity(), "positive infinity divided by positive value");
+  expect(result.is_finite() && result < inf && result > LightRat(0),
+         "infinity divided by two is finite");
   result = inf;
-  result /= LightRat(-2);
-  expect(result.is_ninfinity(), "positive infinity divided by negative value");
-  result = ninf;
-  result /= LightRat(2);
-  expect(result.is_ninfinity(), "negative infinity divided by positive value");
-  result = ninf;
-  result /= LightRat(-2);
-  expect(result.is_infinity(), "negative infinity divided by negative value");
+  result += LightRat(1);
+  expect(!result.is_infinity() && result == inf,
+         "infinity plus one is beyond infinity");
   result = inf;
-  result += LightRat(7, 3);
-  expect(result.is_infinity(), "positive infinity plus finite value");
-  result = ninf;
-  result += LightRat(-7, 3);
-  expect(result.is_ninfinity(), "negative infinity plus finite value");
-  result = LightRat(7, 3);
-  result += inf;
-  expect(result.is_infinity(), "finite value plus positive infinity");
-  result = LightRat(-7, 3);
-  result += ninf;
-  expect(result.is_ninfinity(), "finite value plus negative infinity");
-  result = inf;
-  result -= LightRat(-7, 3);
-  expect(result.is_infinity(), "positive infinity minus finite value");
-  result = ninf;
-  result -= LightRat(7, 3);
-  expect(result.is_ninfinity(), "negative infinity minus finite value");
-  result = LightRat(7, 3);
-  result -= inf;
-  expect(result.is_ninfinity(), "finite value minus positive infinity");
-  result = LightRat(-7, 3);
-  result -= ninf;
-  expect(result.is_infinity(), "finite value minus negative infinity");
-  result = inf;
-  result += inf;
-  expect(result.is_infinity(), "positive infinity plus positive infinity");
-  result = ninf;
-  result += ninf;
-  expect(result.is_ninfinity(), "negative infinity plus negative infinity");
-  result = inf;
-  result -= ninf;
-  expect(result.is_infinity(), "positive infinity minus negative infinity");
-  result = ninf;
-  result -= inf;
-  expect(result.is_ninfinity(), "negative infinity minus positive infinity");
-  expect_throws([&] { LightRat(0) *= inf; }, "zero times infinity");
-  expect_throws([&] { inf *= LightRat(0); }, "infinity times zero");
-  expect_throws(
-      [&] {
-        result = LightRat::infinity();
-        result += LightRat::ninfinity();
-      },
-      "positive infinity plus negative infinity");
-  expect_throws(
-      [&] {
-        result = LightRat::ninfinity();
-        result += LightRat::infinity();
-      },
-      "negative infinity plus positive infinity");
-  expect_throws(
-      [&] {
-        result = LightRat::infinity();
-        result -= LightRat::infinity();
-      },
-      "positive infinity minus positive infinity");
-  expect_throws(
-      [&] {
-        result = LightRat::ninfinity();
-        result -= LightRat::ninfinity();
-      },
-      "negative infinity minus negative infinity");
-  expect_throws([&] { inf /= inf; }, "infinity divided by infinity");
-  expect_throws([&] { LightRat(2) /= inf; },
-                "finite value divided by infinity");
+  result -= LightRat(1);
+  expect(result < inf, "infinity minus one is below infinity");
+}
+
+/// Convert exactly as the GMP backend of Boost.Multiprecision does.
+template <class T> T gmp_rational_to(const mpq_class &q) {
+  return boost::multiprecision::number<boost::multiprecision::gmp_rational>(
+             q.get_mpq_t())
+      .convert_to<T>();
+}
+
+/// LightRat must be a drop-in replacement of the GMP backend: same values,
+/// same conversions to floating point and integers, same strings.
+void test_gmp_backend_equivalence() {
+  gmp_randclass rng(gmp_randinit_default);
+  rng.seed(20261216);
+  for (int i = 0; i < 20000; ++i) {
+    // Mix values that fit the compact representation and values that do not.
+    const unsigned long bits = (i % 3 == 0) ? 120 : 28;
+    mpz_class n = rng.get_z_bits(bits) - rng.get_z_bits(bits);
+    mpz_class d = rng.get_z_bits(bits) + 1;
+    mpq_class q(n, d);
+    q.canonicalize();
+    const LightRat r(q);
+    expect(static_cast<double>(r) == gmp_rational_to<double>(q),
+           "double conversion rounds like gmp_rational");
+    expect(static_cast<long double>(r) == gmp_rational_to<long double>(q),
+           "long double conversion rounds like gmp_rational");
+    expect(static_cast<long long>(r) == gmp_rational_to<long long>(q),
+           "integer conversion truncates like gmp_rational");
+    expect(r.str(0, {}) == q.get_str(), "string matches GMP");
+#if SOPLEX_HAS_MPFR
+    // Precision boosting converts rationals to MPFR numbers.
+    using Mpfr = boost::multiprecision::number<
+        boost::multiprecision::mpfr_float_backend<0>,
+        boost::multiprecision::et_off>;
+    const Mpfr from_light{Rational(r)};
+    const Mpfr from_gmp{boost::multiprecision::number<boost::multiprecision::gmp_rational>(
+        q.get_mpq_t())};
+    expect(from_light == from_gmp && from_light.precision() == from_gmp.precision(),
+           "MPFR conversion matches gmp_rational");
+#endif
+    expect(LightRat(r.str(0, {})) == r, "string round trip");
+  }
+
+  // The sentinels convert like the GMP value of +-soplex::infinity.
+  const mpq_class inf(soplex::infinity);
+  expect(static_cast<double>(LightRat::infinity()) == gmp_rational_to<double>(inf) &&
+             static_cast<double>(LightRat::ninfinity()) ==
+                 gmp_rational_to<double>(-inf),
+         "infinity converts like gmp_rational");
+  expect(LightRat(LightRat::infinity().str(0, {})).is_infinity() &&
+             LightRat(LightRat::ninfinity().str(0, {})).is_ninfinity(),
+         "infinity string round trip");
+
+  // -1 stored as GMP value (2^40 * -1 / 2^40 is not normalized to rat32).
+  LightRat minus_one(mpq_class(mpz_class(1) << 40));
+  minus_one *= LightRat(mpq_class(-1, 1) / (mpq_class(mpz_class(1) << 40)));
+  expect(minus_one == -1 && minus_one.is_minus_one(), "is_minus_one on GMP value");
+
+  // 64-bit values that do not fit the compact representation (these go
+  // through mpq_set_i64/mpq_set_u64, which must not truncate where long is
+  // 32 bits wide).
+  const std::int64_t i64min = std::numeric_limits<std::int64_t>::min();
+  const std::int64_t i64max = std::numeric_limits<std::int64_t>::max();
+  const std::uint64_t u64max = std::numeric_limits<std::uint64_t>::max();
+  expect(LightRat(i64min) == mpq_class("-9223372036854775808"), "INT64_MIN");
+  expect(LightRat(i64max) == mpq_class("9223372036854775807"), "INT64_MAX");
+  expect(LightRat(u64max) == mpq_class("18446744073709551615"), "UINT64_MAX");
+  expect(LightRat(i64min + 1, u64max) ==
+             mpq_class("-9223372036854775807/18446744073709551615"),
+         "64-bit numerator and denominator");
+  expect(LightRat(std::int64_t{-6}, std::uint64_t{1} << 40) ==
+             mpq_class(-3, 1) / mpq_class(mpz_class(1) << 39),
+         "64-bit denominator, reduced");
+  LightRat product((1 << 30) - 1);
+  product *= LightRat(-((1 << 30) - 1));
+  expect(product == mpq_class(-1, 1) * mpq_class((1 << 30) - 1) * ((1 << 30) - 1),
+         "integer product leaving the compact range");
+
+  // Two-component construction with a negative denominator.
+  expect(Rational(1, -2) == Rational(-1, 2) && Rational(3, -6) == Rational(-1, 2),
+         "negative denominator in component constructor");
 }
 
 void test_conversions_and_comparisons() {
   LightRat value(7, 3);
-  expect(static_cast<double>(value) == mpq_class(7, 3).get_d(),
+  expect(static_cast<double>(value) == gmp_rational_to<double>(mpq_class(7, 3)),
          "double conversion");
   expect(static_cast<mpq_class>(value) == mpq_class(7, 3),
          "mpq_class conversion");
@@ -352,6 +442,52 @@ void test_conversions_and_comparisons() {
          "infinity classification");
   expect(infinity > LightRat(999999) && ninfinity < LightRat(-999999),
          "infinity comparisons");
+
+  // Values at or beyond +-soplex::infinity count as infinite: they compare
+  // equal to the infinity of the same sign, as SoPlex classifies them with the
+  // GMP backend (value >= 1e100). Among themselves they keep the exact order.
+  const mpq_class inf_value(soplex::infinity); // exact value of the double
+  const mpq_class ten_pow_100("1" + std::string(100, '0')); // just below it
+  const LightRat at_inf(inf_value), below_inf(ten_pow_100);
+  const LightRat two_e100(mpq_class(2) * ten_pow_100);
+  const LightRat three_e100(mpq_class(3) * ten_pow_100);
+  expect(at_inf.is_ratgmp() && at_inf == infinity && at_inf >= infinity &&
+             !(at_inf < infinity) && infinity == at_inf,
+         "exact infinity value equals infinity");
+  expect(-at_inf == ninfinity && -at_inf <= ninfinity && !(-at_inf > ninfinity),
+         "exact negative infinity value equals negative infinity");
+  expect(below_inf < infinity && !(below_inf >= infinity) &&
+             -below_inf > ninfinity,
+         "value just below infinity is finite");
+  expect(two_e100 == infinity && two_e100 >= infinity && -two_e100 == ninfinity &&
+             -two_e100 <= ninfinity && two_e100 > ninfinity,
+         "value beyond infinity counts as infinite");
+  expect(two_e100 < three_e100 && two_e100 != three_e100,
+         "values beyond infinity keep their exact order");
+  expect(infinity.compare(two_e100.get_gmp()) == 0 &&
+             ninfinity.compare((-two_e100).get_gmp()) == 0 &&
+             infinity.compare(mpq_class(ten_pow_100).get_mpq_t()) > 0,
+         "comparison of infinity with mpq values");
+  // Around the threshold, where bit lengths alone do not decide.
+  gmp_randclass threshold_rng(gmp_randinit_default);
+  threshold_rng.seed(1);
+  for (int i = 0; i < 2000; ++i) {
+    const unsigned long den_bits = 1 + mpz_class(threshold_rng.get_z_bits(64)).get_ui() % 64;
+    const mpz_class den = threshold_rng.get_z_bits(den_bits) + 1;
+    mpz_class num = inf_value.get_num() * den + threshold_rng.get_z_bits(den_bits + 2) -
+                    threshold_rng.get_z_bits(den_bits + 2);
+    if (i % 7 == 0) num = inf_value.get_num() * den; // exactly at the threshold
+    mpq_class q(num, den);
+    q.canonicalize();
+    for (const mpq_class &v : {q, mpq_class(-q)}) {
+      const LightRat r(v);
+      expect((r >= infinity) == (v >= inf_value) && (r < infinity) == (v < inf_value),
+             "threshold of positive infinity");
+      expect((r <= ninfinity) == (v <= -inf_value) &&
+                 (r > ninfinity) == (v > -inf_value),
+             "threshold of negative infinity");
+    }
+  }
   expect(infinity.str(0, {}) == "inf" && ninfinity.str(0, {}) == "-inf",
          "infinity formatting");
   expect(static_cast<double>(infinity) == soplex::infinity &&
@@ -367,9 +503,15 @@ void test_conversions_and_comparisons() {
          "long long conversion truncates toward zero");
   expect(static_cast<unsigned long long>(LightRat(7)) == 7ULL,
          "unsigned long long conversion");
-  infinity += LightRat(1);
-  expect(infinity.is_infinity(), "infinity plus finite value");
-  expect_throws([&] { LightRat(1) /= infinity; }, "division by infinity");
+  LightRat inf_plus_one = infinity;
+  inf_plus_one += LightRat(1);
+  expect(inf_plus_one == infinity && !inf_plus_one.is_infinity() &&
+             gmp_value(inf_plus_one) == mpq_class(soplex::infinity) + 1,
+         "infinity plus finite value is exact");
+  LightRat over_infinity(1);
+  over_infinity /= infinity;
+  expect(gmp_value(over_infinity) == 1 / mpq_class(soplex::infinity),
+         "division by infinity is exact");
   expect(-infinity == ninfinity, "infinity negation");
   expect(infinity != ninfinity, "infinity distinction");
 
@@ -378,6 +520,24 @@ void test_conversions_and_comparisons() {
   LightRat from_ninf_double(-infinity_value);
   expect(from_inf_double.is_infinity() && from_ninf_double.is_ninfinity(),
          "infinity double construction");
+  const double ieee_infinity = std::numeric_limits<double>::infinity();
+  expect(LightRat(ieee_infinity).is_infinity() &&
+             LightRat(-ieee_infinity).is_ninfinity(),
+         "IEEE infinity construction");
+  // Larger finite doubles keep their exact value, as with the GMP backend,
+  // and still compare as infinite.
+  for (const double big : {1e101, 1e200, std::numeric_limits<double>::max()}) {
+    const LightRat positive(big), negative(-big);
+    expect(positive.is_ratgmp() && gmp_value(positive) == mpq_class(big) &&
+               positive == infinity,
+           "finite double beyond infinity");
+    expect(negative.is_ratgmp() && gmp_value(negative) == mpq_class(-big) &&
+               negative == ninfinity,
+           "finite negative double beyond infinity");
+  }
+  const LightRat below_inf_double(9e99);
+  expect(below_inf_double.is_finite() && below_inf_double < infinity,
+         "double below infinity");
 }
 
 void test_c_interface() {
@@ -475,42 +635,39 @@ void test_boost_backend() {
          "Boost signed infinity ordering");
   expect(positive_infinity > a && negative_infinity < a,
          "Boost infinity ordering against finite value");
-  expect(a * positive_infinity == positive_infinity,
+  // Arithmetic follows the GMP backend, where infinity is the number 1e100.
+  const mpq_class inf_value(soplex::infinity);
+  const mpq_class two_thirds(2, 3);
+  expect(gmp_value((a * positive_infinity).backend()) == two_thirds * inf_value,
          "Boost finite times positive infinity");
-  expect(a * negative_infinity == negative_infinity,
+  expect(gmp_value((a * negative_infinity).backend()) == -two_thirds * inf_value,
          "Boost finite times negative infinity");
-  expect(positive_infinity * Rational(-2) == negative_infinity,
-         "Boost positive infinity times negative value");
-  expect(negative_infinity * Rational(-2) == positive_infinity,
-         "Boost negative infinity times negative value");
-  expect(positive_infinity / Rational(-2) == negative_infinity,
-         "Boost positive infinity divided by negative value");
-  expect(negative_infinity / Rational(-2) == positive_infinity,
-         "Boost negative infinity divided by negative value");
-  expect(positive_infinity + a == positive_infinity,
-         "Boost positive infinity plus finite value");
-  expect(negative_infinity + a == negative_infinity,
-         "Boost negative infinity plus finite value");
-  expect(a + positive_infinity == positive_infinity,
-         "Boost finite value plus positive infinity");
-  expect(a - positive_infinity == negative_infinity,
-         "Boost finite value minus positive infinity");
-  expect(a - negative_infinity == positive_infinity,
-         "Boost finite value minus negative infinity");
-  expect(positive_infinity - negative_infinity == positive_infinity,
-         "Boost positive infinity minus negative infinity");
-  expect(positive_infinity + positive_infinity == positive_infinity,
-         "Boost positive infinity plus positive infinity");
-  expect(negative_infinity + negative_infinity == negative_infinity,
-         "Boost negative infinity plus negative infinity");
-  expect_throws([&] { Rational(0) * positive_infinity; },
-                "Boost zero times infinity");
-  expect_throws([&] { positive_infinity + negative_infinity; },
-                "Boost opposite infinity addition");
-  expect_throws([&] { positive_infinity - positive_infinity; },
-                "Boost same infinity subtraction");
-  expect_throws([&] { positive_infinity / positive_infinity; },
-                "Boost infinity divided by infinity");
+  expect(positive_infinity * Rational(-2) == negative_infinity &&
+             negative_infinity * Rational(-2) == positive_infinity,
+         "Boost infinity times -2 is beyond infinity");
+  expect(gmp_value((positive_infinity / Rational(-2)).backend()) ==
+             -inf_value / 2,
+         "Boost infinity divided by -2");
+  expect(positive_infinity + a == positive_infinity &&
+             a - negative_infinity == positive_infinity,
+         "Boost infinity plus positive value counts as infinite");
+  expect(negative_infinity + a > negative_infinity &&
+             gmp_value((negative_infinity + a).backend()) ==
+                 -inf_value + two_thirds,
+         "Boost negative infinity plus positive value is finite");
+  expect(positive_infinity - negative_infinity == positive_infinity &&
+             positive_infinity + positive_infinity == positive_infinity &&
+             negative_infinity + negative_infinity == negative_infinity,
+         "Boost infinity plus infinity of the same sign");
+  expect(Rational(0) * positive_infinity == 0 &&
+             negative_infinity * Rational(0) == 0,
+         "Boost zero times infinity");
+  expect(positive_infinity + negative_infinity == 0 &&
+             positive_infinity - positive_infinity == 0,
+         "Boost opposite infinities cancel");
+  expect(positive_infinity / positive_infinity == 1 &&
+             positive_infinity / negative_infinity == -1,
+         "Boost infinity divided by infinity");
 
   cpp_dec_float_50 decimal(r);
   expect(decimal == cpp_dec_float_50("0.75"), "Boost decimal conversion");
@@ -527,6 +684,7 @@ int main() {
     test_copy_move_and_assignment();
     test_arithmetic();
     test_conversions_and_comparisons();
+    test_gmp_backend_equivalence();
     test_c_interface();
     test_boost_backend();
   } catch (const std::exception &error) {

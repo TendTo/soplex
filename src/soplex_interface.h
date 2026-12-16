@@ -16,18 +16,18 @@ typedef mpq_t spx_rat_t;
 #endif
 #endif
 
-extern const double SoPlex_infinity;
+SOPLEX_EXPORT extern const double SoPlex_infinity;
 
 #if defined(SOPLEX_WITH_GMP) && defined(SOPLEX_WITH_BOOST)
-void* SoPlex_createLpProblemRational(int numCols, int numRows);
-void SoPlex_loadLpProblemRational(void* soplex, void* lpProblem);
-void SoPlex_freeLPProblemRational(void* lpProblem);
-void SoPlex_addColToLpProblemRational(void* lpProblem, const spx_rat_t colvals[], int rowIdxs[], int nnonzeros,
+SOPLEX_EXPORT void* SoPlex_createLpProblemRational(int numCols, int numRows);
+SOPLEX_EXPORT void SoPlex_loadLpProblemRational(void* soplex, void* lpProblem);
+SOPLEX_EXPORT void SoPlex_freeLPProblemRational(void* lpProblem);
+SOPLEX_EXPORT void SoPlex_addColToLpProblemRational(void* lpProblem, const spx_rat_t colvals[], int rowIdxs[], int nnonzeros,
                                const spx_rat_t obj, const spx_rat_t lb, const spx_rat_t ub);
-void SoPlex_addRowToLpProblemRational(void* lpProblem, const spx_rat_t rowvals[], int colIdxs[], int nnonzeros,
+SOPLEX_EXPORT void SoPlex_addRowToLpProblemRational(void* lpProblem, const spx_rat_t rowvals[], int colIdxs[], int nnonzeros,
                               const spx_rat_t lb, const spx_rat_t ub);
-int SoPlex_getNumColsLpProblemRational(void* lpProblem);
-int SoPlex_getNumRowsLpProblemRational(void* lpProblem);
+SOPLEX_EXPORT int SoPlex_getNumColsLpProblemRational(void* lpProblem);
+SOPLEX_EXPORT int SoPlex_getNumRowsLpProblemRational(void* lpProblem);
 #endif
 
 /** creates new SoPlex struct **/

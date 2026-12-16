@@ -31,6 +31,20 @@ extern const mpq_class mpq_infinity;
  * `is_ratgmp()` is true. `normalize()` may reduce a GMP value back to the
  * compact representation.
  *
+ * Two compact sentinels, `infinity()` and `ninfinity()`, stand for exactly
+ * +-soplex::infinity (1e100), the value the GMP backend stores for infinity,
+ * so that LightRat behaves like that backend:
+ * - Comparisons treat every value at or beyond +-soplex::infinity as equal to
+ *   the infinity of the same sign, as SoPlex classifies such values as
+ *   infinite.
+ * - Arithmetic involving a sentinel gives the exact GMP result. Results known
+ *   without computing are returned directly (x * 0 = 0, inf - inf = 0,
+ *   inf + (-inf) = 0, inf / inf = 1); otherwise the sentinel is replaced by
+ *   its exact value. The result is therefore exact and not necessarily a
+ *   sentinel: inf / 2 is 5e99, a finite value.
+ * - Only +-soplex::infinity and IEEE infinities convert to a sentinel; larger
+ *   finite doubles keep their exact value.
+ *
  * LightRat is also a Boost.Multiprecision backend. Its scalar constructors,
  * two-component constructors, and the `number_category` specialization allow
  * it to be used as `number<LightRat, ...>`.
@@ -65,6 +79,10 @@ public:
   /// Construct from a numerator and positive denominator.
   LightRat(int32_t num, uint32_t den);
   LightRat(int64_t num, uint64_t den);
+  /// Construct from a numerator and a signed, non-zero denominator. Boost uses
+  /// these for `number<LightRat>(a, b)` with signed integers.
+  LightRat(int32_t num, int32_t den);
+  LightRat(int64_t num, int64_t den);
   /// Construct from a rational string such as `"3/4"`.
   LightRat(const std::string &str);
   LightRat(const char *str);
@@ -310,8 +328,6 @@ private:
   mpq_ptr ensure_gmp();
   /// Convert the compact value to GMP representation.
   void convert_to_gmp();
-  /// Reject arithmetic involving an infinity sentinel.
-  void ensure_not_infinity(const LightRat &r2) const;
 
   /**
    * Internal 64-bit representation.
@@ -387,6 +403,33 @@ inline void eval_abs(LightRat &result, const LightRat &val) {
 }
 
 /**
+ * @brief Convert to a floating-point backend (e.g. MPFR for precision boosting).
+ *
+ * Found by argument-dependent lookup from Boost's number conversions, and more
+ * specialized than Boost's generic rational-to-float conversion, which is not
+ * correctly rounded. Converting through gmp_rational makes the result identical
+ * to the one of the GMP backend (MPFR, for instance, then uses mpfr_set_q).
+ */
+template <class To>
+void generic_interconvert(
+    To &to, const LightRat &from,
+    const std::integral_constant<int, boost::multiprecision::number_kind_floating_point> &,
+    const std::integral_constant<int, boost::multiprecision::number_kind_rational> &) {
+  using boost::multiprecision::et_off;
+  using boost::multiprecision::number;
+  using boost::multiprecision::backends::gmp_rational;
+  number<gmp_rational, et_off> q;
+  if (from.is_ratgmp()) {
+    mpq_set(q.backend().data(), from.get_gmp());
+  } else {
+    const mpq_class value = static_cast<mpq_class>(from);
+    mpq_set(q.backend().data(), value.get_mpq_t());
+  }
+  number<To, et_off> result(q);
+  to = std::move(result.backend());
+}
+
+/**
  * @brief Assign a rational from numerator and denominator components.
  *
  * This overload is used by Boost.Multiprecision's two-component constructor.
@@ -417,6 +460,13 @@ struct number_category<soplex::LightRat>
 template <>
 struct number_category<soplex::LightRat> : mpl::int_<number_kind_rational> {};
 #endif
+
+// Classify the C representation (spx_lightrat_t) as rational, as Boost does for mpq_t. Otherwise
+// Boost regards the conversion spx_lightrat_t -> number<LightRat> as lossy and disables the
+// implicit conversion and assignment used by the GMP-only methods taking arrays of rational_t.
+template <>
+struct number_category<detail::canonical<spx_lightrat_t, soplex::LightRat>::type>
+    : number_category<soplex::LightRat> {};
 
 template <expression_template_option ET>
 struct component_type<number<soplex::LightRat, ET>> {

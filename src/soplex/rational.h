@@ -260,9 +260,9 @@ inline Rational ratFromString(const char* desc)
                res *= boost::multiprecision::pow(Integer(10), (unsigned int)mult);
          }
 
-#ifdef SOPLEX_WITH_GMP
+#if defined(SOPLEX_WITH_GMP) && !SOPLEX_HAS_LIGHT_RAT
          mpq_canonicalize(res.backend().data());
-#endif
+#endif /* LightRat values are always kept canonical */
       }
    }
 

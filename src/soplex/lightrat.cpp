@@ -1,10 +1,18 @@
+#include "soplex/spxdefines.h"
+
+// LightRat is only compiled when it is enabled, which requires Boost and GMP.
+#if SOPLEX_HAS_LIGHT_RAT
+
 #include "soplex/lightrat.h"
 
 #include "gmp.h"
 #include "gmpxx.h"
-#include "soplex/spxdefines.h"
 #include <cassert>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
+#include <limits>
+#include <mutex>
 #include <ostream>
 
 namespace soplex {
@@ -36,6 +44,35 @@ void mpq_init2(mpq_t q, const unsigned long n) {
   mpz_init2(num_q, n);
   mpz_init2(den_q, n);
   mpz_set_ui(den_q, 1UL);
+}
+
+/*
+ * Set q to num/den for 64-bit values. GMP's mpq_set_si/mpq_set_ui take long and unsigned long,
+ * which are only 32 bits wide on some platforms (Windows), so the values are imported via mpz in
+ * that case. The condition is a compile-time constant, so only one branch remains.
+ * q is not canonicalized.
+ */
+void mpq_set_u64(mpq_ptr q, const std::uint64_t num, const std::uint64_t den) {
+  if (sizeof(unsigned long) >= sizeof(num)) {  // NOLINT(runtime/int)
+    mpq_set_ui(q, static_cast<unsigned long>(num), static_cast<unsigned long>(den));  // NOLINT(runtime/int)
+  } else {
+    mpz_import(mpq_numref(q), 1, 1, sizeof(num), 0, 0, &num);
+    mpz_import(mpq_denref(q), 1, 1, sizeof(den), 0, 0, &den);
+  }
+}
+
+void mpq_set_i64(mpq_ptr q, const std::int64_t num, const std::uint64_t den) {
+  if (sizeof(long) >= sizeof(num) && sizeof(unsigned long) >= sizeof(den)) {  // NOLINT(runtime/int)
+    mpq_set_si(q, static_cast<long>(num), static_cast<unsigned long>(den));  // NOLINT(runtime/int)
+  } else {
+    // Magnitude computed in unsigned arithmetic: std::abs(INT64_MIN) would overflow.
+    const std::uint64_t abs_num =
+        num < 0 ? std::uint64_t{0} - static_cast<std::uint64_t>(num) : static_cast<std::uint64_t>(num);
+    mpq_set_u64(q, abs_num, den);
+    if (num < 0) {
+      mpz_neg(mpq_numref(q), mpq_numref(q));
+    }
+  }
 }
 
 void mpq_add_si(mpq_t q, const long num, const unsigned long den) {
@@ -208,13 +245,27 @@ class MpqStore {
   }
 
 public:
-  static mpq_ptr alloc() { return instance().alloc_impl(); }
-  static void free(mpq_ptr mpq) { instance().free_impl(mpq); }
+  // The store is shared by all threads, so access is serialized: with plain GMP rationals, values
+  // may be created and destroyed concurrently (e.g., independent SoPlex instances in different
+  // threads), and LightRat must not break this.
+  static mpq_ptr alloc() {
+    MpqStore &store = instance();
+    std::lock_guard<std::mutex> lock(store.mutex);
+    return store.alloc_impl();
+  }
+  static void free(mpq_ptr mpq) {
+    MpqStore &store = instance();
+    std::lock_guard<std::mutex> lock(store.mutex);
+    store.free_impl(mpq);
+  }
 
 private:
   static MpqStore &instance() {
-    static MpqStore instance;
-    return instance;
+    // Intentionally never destroyed: LightRat objects with static storage duration may be
+    // destroyed after a function-local static store, and would then return their mpq to freed
+    // memory. The banks stay reachable through this pointer, so this is not reported as a leak.
+    static MpqStore *const instance = new MpqStore();
+    return *instance;
   }
   /*
    * Allocate an mpq
@@ -269,6 +320,7 @@ private:
   std::unique_ptr<mpq_bank_t> bnk; // first block in the bank list
   mpq_link_t *free_list;           // list of free mpq_links
   uint32_t free_index; // index of last allocated mpq_link in first block
+  std::mutex mutex;    // serializes alloc() and free()
 };
 
 } // namespace
@@ -282,16 +334,9 @@ const LightRat &LightRat::ninfinity() {
   return ninfinity;
 }
 
-LightRat::LightRat()
-    : u{.s{
-#ifdef WORDS_BIGENDIAN
-          .num = 0,
-          .den = ONE_DEN,
-#else
-          .den = ONE_DEN,
-          .num = 0,
-#endif
-      }} {
+LightRat::LightRat() {
+  u.s.num = 0;
+  u.s.den = ONE_DEN;
 }
 LightRat::LightRat(const spx_lightrat_t rat) : LightRat{} { *this = rat; }
 LightRat::LightRat(const int32_t num, const uint32_t den) : LightRat{} {
@@ -299,6 +344,23 @@ LightRat::LightRat(const int32_t num, const uint32_t den) : LightRat{} {
 }
 LightRat::LightRat(const int64_t num, const uint64_t den) : LightRat{} {
   set(num, den);
+}
+LightRat::LightRat(const int32_t num, const int32_t den) : LightRat{} {
+  if (den >= 0) {
+    set(num, static_cast<uint32_t>(den));
+  } else {
+    // -den and -num fit in 64 bits even for INT32_MIN.
+    set(-static_cast<int64_t>(num), static_cast<uint64_t>(-static_cast<int64_t>(den)));
+  }
+}
+LightRat::LightRat(const int64_t num, const int64_t den) : LightRat{} {
+  if (den >= 0) {
+    set(num, static_cast<uint64_t>(den));
+  } else {
+    // Negating num or den may overflow, so let the division handle the sign.
+    *this = num;
+    *this /= LightRat(den);
+  }
 }
 LightRat::LightRat(const std::string &str) : LightRat{} { *this = str; }
 LightRat::LightRat(const char *str) : LightRat{} { *this = str; }
@@ -333,6 +395,12 @@ LightRat &LightRat::operator=(const std::string &str) {
   return *this = str.c_str();
 }
 LightRat &LightRat::operator=(const char *const str) {
+  if (std::strcmp(str, "inf") == 0 || std::strcmp(str, "+inf") == 0) {
+    return set_infinity();
+  }
+  if (std::strcmp(str, "-inf") == 0) {
+    return set_ninfinity();
+  }
   mpq_ptr q = ensure_gmp();
   if (0 != mpq_set_str(q, str, 10)) {
     throw std::runtime_error(
@@ -359,7 +427,7 @@ LightRat &LightRat::operator=(const int64_t num) {
     unchecked_set(static_cast<int32_t>(num), 1);
   } else {
     mpq_ptr q = ensure_gmp();
-    mpq_set_si(q, num, 1);
+    mpq_set_i64(q, num, 1);
   }
   return *this;
 }
@@ -379,16 +447,18 @@ LightRat &LightRat::operator=(const uint64_t num) {
     unchecked_set(static_cast<int32_t>(num), 1);
   } else {
     mpq_ptr q = ensure_gmp();
-    mpq_set_ui(q, num, 1);
+    mpq_set_u64(q, num, 1);
   }
   return *this;
 }
 LightRat &LightRat::operator=(const double d) {
-  if (d >= soplex::infinity) {
+  // Only the infinity value itself (or an IEEE infinity) becomes a sentinel: the sentinel stands
+  // for exactly soplex::infinity, and larger finite values stay exact, as with the GMP backend.
+  if (d == soplex::infinity || d == std::numeric_limits<double>::infinity()) {
     set_infinity();
     return *this;
   }
-  if (d <= -soplex::infinity) {
+  if (d == -soplex::infinity || d == -std::numeric_limits<double>::infinity()) {
     set_ninfinity();
     return *this;
   }
@@ -466,18 +536,33 @@ LightRat &LightRat::operator=(LightRat &&r2) noexcept {
   return *this;
 }
 
+namespace {
+/* Arithmetic involving the infinity sentinels follows the GMP backend, which stores infinity as
+ * the finite number soplex::infinity (1e100). Where the result is known without computing (e.g.
+ * infinity - infinity = 0), it is returned directly; otherwise each sentinel operand is replaced
+ * by the exact value below and the operation is carried out exactly. */
+const LightRat &exact_infinity(const bool positive) {
+  // Function-local statics: initialized on first use, after mpq_infinity; read-only afterwards.
+  static const LightRat pos(mpq_infinity.get_mpq_t());
+  static const LightRat neg(-pos);
+  return positive ? pos : neg;
+}
+/// r itself, or the exact value of r if r is an infinity sentinel.
+const LightRat &exact_value(const LightRat &r) {
+  return r.is_finite() ? r : exact_infinity(r.is_infinity());
+}
+} // namespace
+
 LightRat &LightRat::operator+=(const LightRat &r2) {
-  if ((is_infinity() && !r2.is_ninfinity()) ||
-      (is_ninfinity() && !r2.is_infinity())) {
-    // r1 is infinity, and r2 is not the opposite infinity, so the result is r1
-    return *this;
+  if (!is_finite() || !r2.is_finite()) {
+    if (!is_finite() && !r2.is_finite() && is_infinity() != r2.is_infinity()) {
+      clear(); // infinity + (-infinity) = 0
+      return *this;
+    }
+    const LightRat &exact_r2 = exact_value(r2); // before *this changes: r2 may alias it
+    *this = exact_value(*this);
+    return *this += exact_r2;
   }
-  if ((r2.is_infinity() && !is_ninfinity()) ||
-      (r2.is_ninfinity() && !is_infinity())) {
-    // r2 is infinity, and r1 is not the opposite infinity, so the result is r2
-    return *this = r2;
-  }
-  ensure_not_infinity(r2);
 
   if (u.s.den == ONE_DEN && r2.u.s.den == ONE_DEN) {
     assert(r2.is_rat32() && is_rat32());
@@ -507,20 +592,14 @@ LightRat &LightRat::operator+=(const LightRat &r2) {
   return *this;
 }
 LightRat &LightRat::operator-=(const LightRat &r2) {
-  if (is_infinity() || is_ninfinity()) {
-    if (r2.is_infinity() || r2.is_ninfinity()) {
-      if (is_infinity() == r2.is_infinity()) {
-        throw std::domain_error(
-            "infinity minus infinity in LightRat::operator-=");
-      }
+  if (!is_finite() || !r2.is_finite()) {
+    if (!is_finite() && !r2.is_finite() && is_infinity() == r2.is_infinity()) {
+      clear(); // infinity - infinity = 0
       return *this;
     }
-    // Infinity minus a finite value keeps its sign.
-    return *this;
-  }
-  if (r2.is_infinity() || r2.is_ninfinity()) {
-    // A finite value minus infinity has the opposite sign.
-    return *this = -r2;
+    const LightRat &exact_r2 = exact_value(r2);
+    *this = exact_value(*this);
+    return *this -= exact_r2;
   }
 
   if (u.s.den == ONE_DEN && r2.u.s.den == ONE_DEN) {
@@ -551,19 +630,20 @@ LightRat &LightRat::operator-=(const LightRat &r2) {
   return *this;
 }
 LightRat &LightRat::operator*=(const LightRat &r2) {
-  if (!is_finite()) {
-    if (r2.is_zero()) {
-      throw std::domain_error("infinity * zero in LightRat::operator*=");
-    }
-    return r2.is_pos() ? *this : this->negate();
+  // Anything times zero is zero, infinity included: the GMP backend stores infinity as the
+  // finite number soplex::infinity, so it computes infinity * 0 = 0 as well.
+  if (is_zero()) {
+    return *this;
   }
-  if (!r2.is_finite()) {
-    if (is_zero()) {
-      throw std::domain_error("zero * infinity in LightRat::operator*=");
-    }
-    return is_pos() ? (*this = r2) : (*this = -r2);
+  if (r2.is_zero()) {
+    clear();
+    return *this;
   }
-  ensure_not_infinity(r2);
+  if (!is_finite() || !r2.is_finite()) {
+    const LightRat &exact_r2 = exact_value(r2);
+    *this = exact_value(*this);
+    return *this *= exact_r2;
+  }
 
   if (u.s.den == ONE_DEN && r2.u.s.den == ONE_DEN) {
     assert(is_rat32() && r2.is_rat32());
@@ -572,7 +652,7 @@ LightRat &LightRat::operator*=(const LightRat &r2) {
       u.s.num = static_cast<int32_t>(n);
     } else {
       mpq_ptr q = ensure_gmp();
-      mpq_set_si(q, n, 1);
+      mpq_set_i64(q, n, 1);
     }
     return *this;
   }
@@ -598,15 +678,14 @@ LightRat &LightRat::operator/=(const LightRat &r2) {
   if (r2.is_zero()) {
     throw std::domain_error("Division by zero in LightRat::operator/=");
   }
-  if (!is_finite() && !r2.is_finite()) {
-    throw std::domain_error("infinity / infinity in LightRat::operator/=");
+  if (!is_finite() || !r2.is_finite()) {
+    if (!is_finite() && !r2.is_finite()) {
+      return *this = is_infinity() == r2.is_infinity() ? 1 : -1; // +-infinity / +-infinity
+    }
+    const LightRat &exact_r2 = exact_value(r2);
+    *this = exact_value(*this);
+    return *this /= exact_r2;
   }
-
-  if (!is_finite()) {
-    assert(!r2.is_zero());
-    return r2.is_pos() ? *this : this->negate();
-  }
-  ensure_not_infinity(r2);
 
   if (r2.is_ratgmp()) {
     if (is_rat32()) {
@@ -649,7 +728,7 @@ bool LightRat::is_one() const {
 }
 bool LightRat::is_minus_one() const {
   return (u.s.den == ONE_DEN && u.s.num == -1) ||
-         (is_ratgmp() && mpq_cmp_ui(get_gmp(), -1, 1) == 0);
+         (is_ratgmp() && mpq_cmp_si(get_gmp(), -1, 1) == 0);
 }
 bool LightRat::is_integer() const {
   return (is_rat32() && u.s.den == ONE_DEN) ||
@@ -679,13 +758,6 @@ void LightRat::convert_to_gmp() {
     mpq_canonicalize(q);
   }
   unchecked_set(q);
-}
-void LightRat::ensure_not_infinity(const LightRat &r2) const {
-  if (is_infinity() || is_ninfinity() || r2.is_infinity() ||
-      r2.is_ninfinity()) {
-    throw std::domain_error(
-        "Operation involving infinity or negative infinity in LightRat.");
-  }
 }
 
 LightRat &LightRat::set(int32_t num, uint32_t den) {
@@ -884,7 +956,7 @@ LightRat &LightRat::set(int64_t num, uint64_t den) {
     unchecked_set(static_cast<int32_t>(num), static_cast<uint32_t>(den));
   } else {
     mpq_ptr q = ensure_gmp();
-    mpq_set_si(q, num, den);
+    mpq_set_i64(q, num, den);
     mpq_canonicalize(q);
   }
   return *this;
@@ -894,7 +966,7 @@ LightRat &LightRat::set(const mpz_t num, const mpz_t den) {
     throw std::domain_error("Zero denominator in LightRat::set");
   }
   if (mpz_fits_slong_p(num) && mpz_fits_ulong_p(den)) {
-    set(mpz_get_si(num), mpz_get_ui(den));
+    set(static_cast<int64_t>(mpz_get_si(num)), static_cast<uint64_t>(mpz_get_ui(den)));
   } else {
     mpq_ptr q = ensure_gmp();
     mpq_set_num(q, num);
@@ -948,6 +1020,25 @@ void LightRat::normalize() {
   }
 }
 
+namespace {
+/* Convert like Boost.Multiprecision converts a gmp_rational: correctly rounded for floating-point
+ * types (mpq_get_d truncates instead), and truncated toward zero for integer types. Converting
+ * exactly as the GMP backend does keeps the algorithm independent of the rational backend. */
+template <class T> T convert_like_gmp_rational(const LightRat &value) {
+  using boost::multiprecision::backends::gmp_rational;
+  T result;
+  if (value.is_ratgmp()) {
+    const gmp_rational g(value.get_gmp());
+    boost::multiprecision::backends::eval_convert_to(&result, g);
+  } else {
+    const mpq_class q = static_cast<mpq_class>(value);
+    const gmp_rational g(q.get_mpq_t());
+    boost::multiprecision::backends::eval_convert_to(&result, g);
+  }
+  return result;
+}
+} // namespace
+
 LightRat::operator double() const {
   if (is_ninfinity()) {
     return -soplex::infinity;
@@ -955,14 +1046,24 @@ LightRat::operator double() const {
   if (is_infinity()) {
     return soplex::infinity;
   }
-  return is_rat32() ? mpq_class{num(), den()}.get_d() : mpq_get_d(get_gmp());
+  // Both operands are exactly representable, so the IEEE division is correctly rounded.
+  return is_rat32() ? static_cast<double>(num()) / static_cast<double>(den())
+                    : convert_like_gmp_rational<double>(*this);
 }
-LightRat::operator long double() const { return static_cast<double>(*this); }
+LightRat::operator long double() const {
+  if (is_rat32() && is_finite()) {
+    return static_cast<long double>(num()) / static_cast<long double>(den());
+  }
+  return convert_like_gmp_rational<long double>(*this);
+}
 LightRat::operator long long() const {
-  return static_cast<long long>(static_cast<double>(*this));
+  if (is_rat32() && is_finite()) {
+    return static_cast<long long>(num()) / static_cast<long long>(den());
+  }
+  return convert_like_gmp_rational<long long>(*this);
 }
 LightRat::operator unsigned long long() const {
-  return static_cast<unsigned long long>(static_cast<double>(*this));
+  return convert_like_gmp_rational<unsigned long long>(*this);
 }
 LightRat::operator mpq_class() const {
   if (is_ninfinity()) {
@@ -982,27 +1083,63 @@ std::string LightRat::str(std::streamsize, std::ios_base::fmtflags) const {
     return "-inf";
   }
   if (is_rat32()) {
-    return std::to_string(num()) + "/" + std::to_string(den());
+    return den() == 1 ? std::to_string(num())
+                      : std::to_string(num()) + "/" + std::to_string(den());
   }
   const mpq_class &q = reinterpret_cast<const mpq_class &>(*get_gmp());
   return q.get_str();
 }
 
+namespace {
+/* Whether q is at or beyond sign * infinity, i.e. q >= infinity for sign > 0 and q <= -infinity
+ * for sign < 0. Since 2^332 < 1e100 < 2^333, the bit lengths of numerator and denominator
+ * decide most cases without an exact comparison. */
+bool mpq_is_beyond_infinity(mpq_srcptr q, const int sign) {
+  if (mpq_sgn(q) != sign) {
+    return false;
+  }
+  const long bits = static_cast<long>(mpz_sizeinbase(mpq_numref(q), 2)) -
+                    static_cast<long>(mpz_sizeinbase(mpq_denref(q), 2));
+  if (bits >= 334) { // |q| > 2^(bits - 1) >= 2^333
+    return true;
+  }
+  if (bits <= 331) { // |q| < 2^(bits + 1) <= 2^332
+    return false;
+  }
+  // infinity is an integer, so |q| >= infinity  <=>  |num(q)| >= infinity * den(q).
+  assert(mpz_cmp_ui(mpq_denref(mpq_infinity.get_mpq_t()), 1) == 0);
+  mpz_t bound;
+  mpz_init(bound);
+  mpz_mul(bound, mpq_denref(q), mpq_numref(mpq_infinity.get_mpq_t()));
+  const bool beyond = mpz_cmpabs(mpq_numref(q), bound) >= 0;
+  mpz_clear(bound);
+  return beyond;
+}
+
+/* Compare r with sign * infinity. Values at or beyond +-infinity (soplex::infinity) are treated
+ * as infinite, so they compare equal to the infinity of the same sign. This matches how SoPlex
+ * classifies values with the GMP backend, where infinity is the finite number 1e100 and a value
+ * counts as infinite if it is >= 1e100 (or <= -1e100). */
+int compare_with_infinity(const LightRat &r, const int sign) {
+  if (r.is_infinity() || r.is_ninfinity()) {
+    const int own = r.is_infinity() ? 1 : -1;
+    return (own > sign) - (own < sign);
+  }
+  if (r.is_ratgmp() && mpq_is_beyond_infinity(r.get_gmp(), sign)) {
+    return 0;
+  }
+  return -sign; // finite: below +infinity and above -infinity
+}
+} // namespace
+
 int LightRat::compare(const LightRat &r2) const {
   mpq_ptr q2;
 
-  if (is_infinity()) {
-    return r2.is_infinity() ? 0 : 1;
+  if (is_infinity() || is_ninfinity()) {
+    return -compare_with_infinity(r2, is_infinity() ? 1 : -1);
   }
-  if (is_ninfinity()) {
-    return r2.is_ninfinity() ? 0 : -1;
-  }
-  // We have already checked for infinity and ninfinity above
-  if (r2.is_infinity()) {
-    return -1;
-  }
-  if (r2.is_ninfinity()) {
-    return 1;
+  if (r2.is_infinity() || r2.is_ninfinity()) {
+    return compare_with_infinity(*this, r2.is_infinity() ? 1 : -1);
   }
 
   if (u.s.den == ONE_DEN && r2.u.s.den == ONE_DEN) {
@@ -1040,11 +1177,9 @@ int LightRat::compare(const std::int64_t num, const std::uint64_t den) const {
 }
 
 int LightRat::compare(const mpq_t q) const {
-  if (is_infinity()) {
-    return 1;
-  }
-  if (is_ninfinity()) {
-    return -1;
+  if (is_infinity() || is_ninfinity()) {
+    const int sign = is_infinity() ? 1 : -1;
+    return mpq_is_beyond_infinity(q, sign) ? 0 : sign;
   }
   if (is_ratgmp()) {
     return mpq_cmp(get_gmp(), q);
@@ -1297,3 +1432,5 @@ extern "C" void spx_rat_div_si(spx_lightrat_t result, const int32_t num,
                                const uint32_t den) {
   *as_light_rat(result) /= soplex::LightRat(num, den);
 }
+
+#endif /* SOPLEX_HAS_LIGHT_RAT */
