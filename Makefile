@@ -154,6 +154,7 @@ LIBOBJ = 	soplex.o \
 				soplex/spxboundflippingrt.o \
 				soplex/spxdantzigpr.o \
 				soplex/spxdefaultrt.o \
+				soplex/lightrat.o \
 				soplex/spxdefines.o \
 				soplex/spxdevexpr.o \
 				soplex/spxequilisc.o \
@@ -661,6 +662,9 @@ endif
 		@echo "LAST_USRLDFLAGS=$(USRLDFLAGS)" >> $(LASTSETTINGS)
 		@echo "LAST_USRARFLAGS=$(USRARFLAGS)" >> $(LASTSETTINGS)
 
+# Infer the endianness of the architecture (used by LightRat).
+ARCH := $(shell uname -m)
+
 $(CONFIGFILE):
 		@mkdir -p $(@D)
 		@echo "#ifndef __SPXCONFIG_H__" > $(CONFIGFILE)
@@ -669,9 +673,7 @@ ifeq ($(SHARED), true)
 		@echo "/* #undef SOPLEX_STATIC_LIB */" >> $(CONFIGFILE)
 else
 		@echo "#define SOPLEX_STATIC_LIB" >> $(CONFIGFILE)
-
-# Infer the endianess of the architecture
-ARCH := $(shell uname -m)
+endif
 ifeq ($(ARCH),$(filter $(ARCH),ppc ppc64 s390x sparc))
 		@echo "#define SOPLEX_WORDS_BIGENDIAN" >> $(CONFIGFILE)
 endif

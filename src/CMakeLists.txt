@@ -35,6 +35,7 @@ add_library(libsoplex
    soplex/spxboundflippingrt.cpp
    soplex/spxdantzigpr.cpp
    soplex/spxdefaultrt.cpp
+   soplex/lightrat.cpp
    soplex/spxdefines.cpp
    soplex/spxdevexpr.cpp
    soplex/spxequilisc.cpp
@@ -168,6 +169,8 @@ foreach(header_file
       soplex/nameset.h
       soplex/notimer.h
       soplex/random.h
+      soplex/lightrat.h
+      soplex/rat.h
       soplex/rational.h
       soplex/ratrecon.h
       soplex/ratrecon.hpp
